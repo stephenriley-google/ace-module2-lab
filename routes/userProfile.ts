@@ -21,6 +21,79 @@ function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
 }
 
+function safeEvaluateString (code: string): string | null {
+  code = code.trim()
+
+  const escapeMap: Record<string, string> = {
+    n: '\n',
+    r: '\r',
+    t: '\t',
+    b: '\b',
+    f: '\f',
+    v: '\v',
+    '\\': '\\',
+    "'": "'",
+    '"': '"',
+    '`': '`'
+  }
+
+  // Check if it's double-quoted
+  if (code.startsWith('"') && code.endsWith('"')) {
+    const content = code.slice(1, -1)
+    let isEscaped = false
+    for (let i = 0; i < content.length; i++) {
+      if (content[i] === '\\') {
+        isEscaped = !isEscaped
+      } else {
+        if (content[i] === '"' && !isEscaped) {
+          return null
+        }
+        isEscaped = false
+      }
+    }
+    return content.replace(/\\(.)/g, (match, p1) => escapeMap[p1] || p1)
+  }
+
+  // Check if it's single-quoted
+  if (code.startsWith("'") && code.endsWith("'")) {
+    const content = code.slice(1, -1)
+    let isEscaped = false
+    for (let i = 0; i < content.length; i++) {
+      if (content[i] === '\\') {
+        isEscaped = !isEscaped
+      } else {
+        if (content[i] === "'" && !isEscaped) {
+          return null
+        }
+        isEscaped = false
+      }
+    }
+    return content.replace(/\\(.)/g, (match, p1) => escapeMap[p1] || p1)
+  }
+
+  // Check if it's backtick-quoted
+  if (code.startsWith('`') && code.endsWith('`')) {
+    const content = code.slice(1, -1)
+    if (content.includes('${')) {
+      return null
+    }
+    let isEscaped = false
+    for (let i = 0; i < content.length; i++) {
+      if (content[i] === '\\') {
+        isEscaped = !isEscaped
+      } else {
+        if (content[i] === '`' && !isEscaped) {
+          return null
+        }
+        isEscaped = false
+      }
+    }
+    return content.replace(/\\(.)/g, (match, p1) => escapeMap[p1] || p1)
+  }
+
+  return null
+}
+
 export function getUserProfile () {
   return async (req: Request, res: Response, next: NextFunction) => {
     let template: string
@@ -58,7 +131,11 @@ export function getUserProfile () {
         if (!code) {
           throw new Error('Username is null')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        const evaluated = safeEvaluateString(code)
+        if (evaluated === null || evaluated.includes('#{') || evaluated.includes('!{')) {
+          throw new Error('Unsafe or invalid username expression')
+        }
+        username = evaluated
       } catch (err) {
         username = '\\' + username
       }
